@@ -16,6 +16,8 @@ C_FW_BIN     = $(C_FW_DIR)/firmware.bin
 COREMARK_DIR = soc/coremark
 COREMARK_BIN = $(COREMARK_DIR)/core_main.bin
 PLIC_BIN     = $(C_FW_DIR)/plic_test.bin
+BOOTROM_DIR  = soc/bootrom
+BOOTROM_BIN  = $(BOOTROM_DIR)/bootrom.bin
 
 # --------------------------------------------------
 # Verilog Hardware Source and Include Paths
@@ -41,7 +43,7 @@ SIM_SRC  = $(wildcard soc/sim/*.cpp)
 # --------------------------------------------------
 # Phony Targets and Default Rules
 # --------------------------------------------------
-.PHONY: all run run_c coremark test wave clean build_c_fw build_cm build_plic plic
+.PHONY: all run run_c coremark test wave clean build_c_fw build_cm build_plic build_bootrom plic
 
 all: run
 
@@ -60,6 +62,11 @@ build_cm:
 build_plic:
 	$(MAKE) -C $(C_FW_DIR) APP=plic_test
 
+build_bootrom: $(BOOTROM_BIN)
+
+$(BOOTROM_BIN): $(BOOTROM_DIR)/boot.S $(BOOTROM_DIR)/boot.c $(BOOTROM_DIR)/bootrom.ld
+	$(MAKE) -C $(BOOTROM_DIR)
+
 # --------------------------------------------------
 # Verilator Hardware Translation and Compilation
 # --------------------------------------------------
@@ -75,22 +82,22 @@ $(TARGET_BIN): $(V_SRC) $(SIM_SRC)
 # --------------------------------------------------
 # Simulation Execution and Test Commands
 # --------------------------------------------------
-run: $(ISA_TEST_BIN) $(TARGET_BIN)
+run: $(ISA_TEST_BIN) $(TARGET_BIN) $(BOOTROM_BIN)
 	./$(TARGET_BIN) $(ISA_TEST_BIN)
 
-run_c: build_c_fw $(TARGET_BIN)
+run_c: build_c_fw $(TARGET_BIN) $(BOOTROM_BIN)
 	@mkdir -p log
 	./$(TARGET_BIN) $(C_FW_BIN)
 
-coremark: build_cm $(TARGET_BIN)
+coremark: build_cm $(TARGET_BIN) $(BOOTROM_BIN)
 	@mkdir -p log
 	./$(TARGET_BIN) $(COREMARK_BIN)
 
-test: $(TARGET_BIN)
+test: $(TARGET_BIN) $(BOOTROM_BIN)
 	$(MAKE) -C soc/firmware/isa_tests
 	python3 soc/test_all_isa.py
 
-plic: build_plic $(TARGET_BIN)
+plic: build_plic $(TARGET_BIN) $(BOOTROM_BIN)
 	@mkdir -p log
 	./$(TARGET_BIN) $(PLIC_BIN)
 
@@ -104,4 +111,5 @@ clean:
 	if [ -f soc/firmware/isa_tests/Makefile ]; then $(MAKE) -C soc/firmware/isa_tests clean; fi
 	if [ -f $(C_FW_DIR)/Makefile ]; then $(MAKE) -C $(C_FW_DIR) clean; fi
 	if [ -f $(COREMARK_DIR)/Makefile ]; then $(MAKE) -C $(COREMARK_DIR) clean; fi
+	if [ -f $(BOOTROM_DIR)/Makefile ]; then $(MAKE) -C $(BOOTROM_DIR) clean; fi
 	rm -rf $(BUILD_DIR) wave.vcd log/

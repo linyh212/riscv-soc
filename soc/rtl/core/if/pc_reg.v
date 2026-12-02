@@ -7,6 +7,8 @@ module pc_reg (
     input wire                  flush_jump_i,
     input wire                  flush_int_i,
     input wire[`ADDR_WIDTH-1:0] new_pc_i,
+    input wire                  pred_taken_i,
+    input wire[`ADDR_WIDTH-1:0] pred_target_i,
     output reg[`ADDR_WIDTH-1:0] pc_o,
     output reg                  ce_o
 );
@@ -25,7 +27,7 @@ module pc_reg (
         end else if(stall_i == `STOP) begin
             pc_o <= pc_o;
         end else begin
-            pc_o <= pc_o + 32'h4;
+            pc_o <= pred_taken_i ? pred_target_i : (pc_o + 32'h4);
         end
     end
 endmodule

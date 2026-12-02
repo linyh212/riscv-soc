@@ -40,12 +40,16 @@ module test_top (
     wire[`ADDR_WIDTH-1:0]       cfg_device_addr_base[NrDevices];
     wire[`ADDR_WIDTH-1:0]       cfg_device_addr_mask[NrDevices];
 
-    // --- Core RAM Interface ---
+    // --- Core RAM & Boot ROM Interface ---
     wire[`ADDR_WIDTH-1:0]       core_ram_addr_o;
     wire[`DATA_WIDTH-1:0]       core_ram_data_o;
     wire[`DATA_WIDTH-1:0]       core_ram_data_i;
     wire                        core_ram_w_request_o;
     wire                        core_ram_ce_o;
+    wire                        is_bootrom_if;
+    reg                         is_bootrom_if_q;
+    wire[`DATA_WIDTH-1:0]       ram_inst_o;
+    wire[`DATA_WIDTH-1:0]       bootrom_inst_o;
 
     // --- ISA Test & Halt ---
     wire                        mem_halt_o;
@@ -57,6 +61,19 @@ module test_top (
     wire[`ADDR_WIDTH-1:0]       rom_addr_i;
     reg[`ADDR_WIDTH-1:0]        if_inst_addr_o;
     wire[`ADDR_WIDTH-1:0]       if_id_inst_addr_o;
+
+    // --- Branch Predictor ---
+    wire                        bp_pred_taken;
+    wire[`ADDR_WIDTH-1:0]       bp_pred_target;
+    reg                         if_pred_taken_o;
+    reg[`ADDR_WIDTH-1:0]        if_pred_target_o;
+    wire                        if_id_pred_taken_o;
+    wire[`ADDR_WIDTH-1:0]       if_id_pred_target_o;
+    wire                        id_exe_pred_taken_o;
+    wire[`ADDR_WIDTH-1:0]       id_exe_pred_target_o;
+    wire                        exe_bp_update_en;
+    wire                        exe_bp_actual_taken;
+    wire[`ADDR_WIDTH-1:0]       exe_bp_actual_target;
 
     // --- ID Stage, Regfile & ID/EXE Pipeline ---
     wire[`RADDR_WIDTH-1:0]      id_reg1_addr_o;
@@ -88,7 +105,6 @@ module test_top (
     // --- EXE Stage & EXE/MEM Pipeline ---
     wire[`CSR_ADDR_WIDTH-1:0]   exe_csr_raddr_o;
     wire[`DATA_WIDTH-1:0]       csr_rdata_o;
-
     wire[`RADDR_WIDTH-1:0]      exe_reg_waddr_o;
     wire                        exe_reg_we_o;
     wire[`RDATA_WIDTH-1:0]      exe_reg_wdata_o;
@@ -149,10 +165,12 @@ module test_top (
     wire                        ctrl_flush_fetch_o;
     wire[`ADDR_WIDTH-1:0]       ctrl_new_pc_o;
 
-    // --- CSR, Interrupt & Timer ---
+    // --- CSR, Interrupt, Timer & PLIC ---
     wire                        timer_irq;
     wire                        clint_timer_irq;
     wire                        clint_software_irq;
+    wire                        plic_ext_irq;
+    wire[8:1]                   plic_irq_sources;
     wire                        csr_mstatus_ie_o;
     wire                        csr_mie_external_o;
     wire                        csr_mie_timer_o;
@@ -181,6 +199,8 @@ module test_top (
     assign core_ram_ce_o = (core_ram_w_request_o || (exe_mem_mem_op_o != 4'b0));
     assign ctrl_flush_fetch_o = ctrl_flush_jump_o | ctrl_flush_int_o | ctrl_flush_jump_delay;
     assign rom_addr_i = (ctrl_flush_jump_o | ctrl_flush_int_o) ? ctrl_new_pc_o : pc_wire;
+    assign is_bootrom_if = ((rom_addr_i & 32'hFFFFF000) == 32'h10000000);
+    assign if_inst_o = is_bootrom_if_q ? bootrom_inst_o : ram_inst_o;
 
     // --- System Bus Host & Device Connections ---
     assign host_req[`HOST_CORE_PORT] = core_ram_ce_o;
@@ -188,7 +208,11 @@ module test_top (
     assign host_we[`HOST_CORE_PORT] = core_ram_w_request_o;
     assign host_wdata[`HOST_CORE_PORT] = core_ram_data_o;
     assign core_ram_data_i = host_rdata[`HOST_CORE_PORT];
-    assign device_rdata[`DEV_CONSOLE]  = 32'h0; // Console is write-only
+    assign device_rdata[`DEV_CONSOLE] = 32'h0; // Console is write-only
+
+    // --- PLIC Interrupt Sources ---
+    assign plic_irq_sources[1] = timer_irq;
+    assign plic_irq_sources[8:2] = 7'b0;
 
     // --- Memory-Mapped I/O Address Configuration ---
     assign cfg_device_addr_base[`DEV_RAM] = 32'h00000000;
@@ -199,23 +223,12 @@ module test_top (
     assign cfg_device_addr_mask[`DEV_TIMER] = 32'hFFFFFF00;
     assign cfg_device_addr_base[`DEV_CLINT] = 32'h02000000;
     assign cfg_device_addr_mask[`DEV_CLINT] = 32'hFFFF0000;
-
-    // --- Boot ROM ---
     assign cfg_device_addr_base[`DEV_BOOTROM] = 32'h10000000;
     assign cfg_device_addr_mask[`DEV_BOOTROM] = ~32'h00000FFF;
-    wire is_bootrom_if = ((rom_addr_i & 32'hFFFFF000) == 32'h10000000);
-    reg is_bootrom_if_q;
-    wire[`DATA_WIDTH-1:0] ram_inst_o;
-    wire[`DATA_WIDTH-1:0] bootrom_inst_o;
-
-    // --- PLIC ---
     assign cfg_device_addr_base[`DEV_PLIC] = 32'h0C000000;
     assign cfg_device_addr_mask[`DEV_PLIC] = ~32'h003FFFFF;
-    wire plic_ext_irq;
-    wire[8:1] plic_irq_sources;
-    assign plic_irq_sources[1] = timer_irq;
-    assign plic_irq_sources[8:2] = 7'b0;
 
+    // --- Sequential Fetch & Control Registers ---
     always @(posedge clk_i) begin
         if (rst_i == 1'b1) begin
             ctrl_flush_jump_delay <= 1'b0;
@@ -237,8 +250,17 @@ module test_top (
             is_bootrom_if_q <= is_bootrom_if;
         end
     end
-    assign if_inst_o = is_bootrom_if_q ? bootrom_inst_o : ram_inst_o;
+    always @(posedge clk_i || ctrl_flush_jump_o || ctrl_flush_int_o) begin
+        if(rst_i == 1'b1) begin
+            if_pred_taken_o <= 1'b0;
+            if_pred_target_o <= `ZERO;
+        end else if (crtl_stall_o[0] == `NOSTOP) begin
+            if_pred_taken_o <= bp_pred_taken;
+            if_pred_target_o <= bp_pred_target;
+        end
+    end
 
+    // --- Core Pipeline Modules ---
     pc_reg pc_reg0 (
         .clk_i(clk_i),
         .rst_i(rst_i),
@@ -246,8 +268,24 @@ module test_top (
         .flush_jump_i(ctrl_flush_jump_o),
         .flush_int_i(ctrl_flush_int_o),
         .new_pc_i(ctrl_new_pc_o),
+        .pred_taken_i(bp_pred_taken),
+        .pred_target_i(bp_pred_target),
         .pc_o(pc_wire),
         .ce_o(ce_wire)
+    );
+    branch_predictor #(
+        .ENTRIES(64),
+        .INDEX_BITS(6)
+    ) bp0 (
+        .clk_i(clk_i),
+        .rst_i(rst_i),
+        .if_pc_i(rom_addr_i),
+        .pred_taken_o(bp_pred_taken),
+        .pred_target_o(bp_pred_target),
+        .exe_is_bj_i(exe_bp_update_en),
+        .exe_pc_i(id_exe_inst_addr_o),
+        .exe_actual_taken_i(exe_bp_actual_taken),
+        .exe_actual_target_i(exe_bp_actual_target)
     );
     if_id if_id0 (
         .clk_i(clk_i),
@@ -256,8 +294,12 @@ module test_top (
         .flush_jump_i(ctrl_flush_fetch_o),
         .inst_addr_i(if_inst_addr_o),
         .inst_i(if_inst_o),
+        .pred_taken_i(if_pred_taken_o),
+        .pred_target_i(if_pred_target_o),
         .inst_addr_o(if_id_inst_addr_o),
-        .inst_o(if_id_inst_o)
+        .inst_o(if_id_inst_o),
+        .pred_taken_o(if_id_pred_taken_o),
+        .pred_target_o(if_id_pred_target_o)
     );
     id id0 (
         .rst_i(rst_i),
@@ -314,12 +356,16 @@ module test_top (
         .op2_i(id_op2_o),
         .reg_we_i(id_reg_we_o),
         .reg_waddr_i(id_reg_waddr_o),
+        .pred_taken_i(if_id_pred_taken_o),
+        .pred_target_i(if_id_pred_target_o),
         .inst_o(id_exe_inst_o),
         .inst_addr_o(id_exe_inst_addr_o),
         .op1_o(id_exe_op1_o),
         .op2_o(id_exe_op2_o),
         .reg_we_o(id_exe_reg_we_o),
         .reg_waddr_o(id_exe_reg_waddr_o),
+        .pred_taken_o(id_exe_pred_taken_o),
+        .pred_target_o(id_exe_pred_target_o),
         .csr_we_i(id_csr_we_o),
         .csr_addr_i(id_csr_addr_o),
         .csr_we_o(id_exe_csr_we_o),
@@ -338,6 +384,8 @@ module test_top (
         .reg_waddr_i(id_exe_reg_waddr_o),
         .inst_i(id_exe_inst_o),
         .inst_addr_i(id_exe_inst_addr_o),
+        .pred_taken_i(id_exe_pred_taken_o),
+        .pred_target_i(id_exe_pred_target_o),
         .reg_waddr_o(exe_reg_waddr_o),
         .reg_we_o(exe_reg_we_o),
         .reg_wdata_o(exe_reg_wdata_o),
@@ -348,6 +396,9 @@ module test_top (
         .jump_addr_o(exe_jump_addr_o),
         .jump_enable_o(exe_jump_enable_o),
         .stallreq_o(exe_stallreq_o),
+        .bp_update_en_o(exe_bp_update_en),
+        .bp_actual_taken_o(exe_bp_actual_taken),
+        .bp_actual_target_o(exe_bp_actual_target),
         .csr_we_i(id_exe_csr_we_o),
         .csr_addr_i(id_exe_csr_addr_o),
         .csr_raddr_o(exe_csr_raddr_o),
@@ -502,6 +553,7 @@ module test_top (
         .mstatus_ie_clear_i(interrupt_mstatus_ie_clear_o),
         .mstatus_ie_set_i(interrupt_mstatus_ie_set_o)
     );
+    // --- System Bus & Peripherals ---
     bus #(
         .NrDevices(NrDevices),
         .NrHosts(NrHosts),
@@ -540,6 +592,19 @@ module test_top (
         .pc_i(rom_addr_i),
         .inst_o(ram_inst_o)
     );
+    boot_rom #(
+        .ROM_SIZE(4096),
+        .ROM_ADDR_WIDTH(12)
+    ) boot_rom0 (
+        .clk_i(clk_i),
+        .rst_i(rst_i),
+        .ce_i(device_req[`DEV_BOOTROM]),
+        .addr_i(device_addr[`DEV_BOOTROM]),
+        .data_o(device_rdata[`DEV_BOOTROM]),
+        .inst_ce_i(ce_wire && (crtl_stall_o[0] == `NOSTOP) && is_bootrom_if),
+        .pc_i(rom_addr_i),
+        .inst_o(bootrom_inst_o)
+    );
     console #(
         .LogName("./log/console.log")
     ) console0 (
@@ -571,19 +636,6 @@ module test_top (
         .data_o(device_rdata[`DEV_CLINT]),
         .timer_irq_o(clint_timer_irq),
         .software_irq_o(clint_software_irq)
-    );
-    boot_rom #(
-        .ROM_SIZE(4096),
-        .ROM_ADDR_WIDTH(12)
-    ) boot_rom0 (
-        .clk_i(clk_i),
-        .rst_i(rst_i),
-        .ce_i(device_req[`DEV_BOOTROM]),
-        .addr_i(device_addr[`DEV_BOOTROM]),
-        .data_o(device_rdata[`DEV_BOOTROM]),
-        .inst_ce_i(ce_wire && (crtl_stall_o[0] == `NOSTOP) && is_bootrom_if),
-        .pc_i(rom_addr_i),
-        .inst_o(bootrom_inst_o)
     );
     plic #(
         .NUM_SOURCES(8)

@@ -11,6 +11,8 @@ module id_exe (
     input wire[`RDATA_WIDTH-1:0]    op2_i,
     input wire                      reg_we_i,
     input wire[`RADDR_WIDTH-1:0]    reg_waddr_i,
+    input wire                      pred_taken_i,
+    input wire[`ADDR_WIDTH-1:0]     pred_target_i,
 
     output reg[`DATA_WIDTH-1:0]     inst_o,
     output reg[`ADDR_WIDTH-1:0]     inst_addr_o,
@@ -18,6 +20,8 @@ module id_exe (
     output reg[`RDATA_WIDTH-1:0]    op2_o,
     output reg                      reg_we_o,
     output reg[`RADDR_WIDTH-1:0]    reg_waddr_o,
+    output reg                      pred_taken_o,
+    output reg[`ADDR_WIDTH-1:0]     pred_target_o,
 
     input wire                      csr_we_i,
     input wire[`CSR_ADDR_WIDTH-1:0] csr_addr_i,
@@ -40,6 +44,8 @@ module id_exe (
             csr_addr_o <= {`CSR_ADDR_WIDTH{1'b0}};
             exception_o <= `ZERO;
             exception_pc_o <= `ZERO;
+            pred_taken_o <= 1'b0;
+            pred_target_o <= `ZERO;
         end else if(stall_i[3] == `STOP) begin
             inst_o <= inst_o;
             inst_addr_o <= inst_addr_o;
@@ -62,6 +68,8 @@ module id_exe (
             csr_addr_o <= {`CSR_ADDR_WIDTH{1'b0}};
             exception_o <= `ZERO;
             exception_pc_o <= `ZERO;
+            pred_taken_o <= 1'b0;
+            pred_target_o <= `ZERO;
         end else begin
             inst_o <= inst_i;
             inst_addr_o <= inst_addr_i;
@@ -73,6 +81,8 @@ module id_exe (
             csr_addr_o <= csr_addr_i;
             exception_o <= exception_i;
             exception_pc_o <= exception_pc_i;
+            pred_taken_o <= pred_taken_i;
+            pred_target_o <= pred_target_i;
         end
     end
 endmodule

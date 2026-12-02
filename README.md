@@ -1,4 +1,4 @@
-# NDHU CSIE SoC Design
+# RISC-V SoC Design
 
 This project implements a RISC-V RV32-based System-on-Chip (SoC) in Verilog, utilizing Verilator for RTL compilation and simulation, and performing functional verification by loading bare-metal firmware via a C++ testbench.
 

@@ -36,7 +36,13 @@ module exe (
     output reg[3:0]                     mem_op_o,
     // jump
     output wire[`ADDR_WIDTH-1:0]        jump_addr_o,
-    output wire                         jump_enable_o
+    output wire                         jump_enable_o,
+    // branch predict
+    input wire                          pred_taken_i,
+    input wire[`ADDR_WIDTH-1:0]         pred_target_i,
+    output wire                         bp_update_en_o,
+    output wire                         bp_actual_taken_o,
+    output wire[`ADDR_WIDTH-1:0]        bp_actual_target_o
 );
     wire[6:0] opcode = inst_i[6:0];
     wire[2:0] funct3 = inst_i[14:12];
@@ -105,7 +111,12 @@ module exe (
         .inst_i(inst_i),
         .inst_addr_i(inst_addr_i),
         .jump_addr_o(jump_addr_o),
-        .jump_enable_o(jump_enable_o)
+        .jump_enable_o(jump_enable_o),
+        .pred_taken_i(pred_taken_i),
+        .pred_target_i(pred_target_i),
+        .bp_update_en_o(bp_update_en_o),
+        .bp_actual_taken_o(bp_actual_taken_o),
+        .bp_actual_target_o(bp_actual_target_o)
     );
     exe_type_system exe_type_system0 (
         .rst_i(rst_i),
