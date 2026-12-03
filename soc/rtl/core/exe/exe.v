@@ -67,11 +67,7 @@ module exe (
     assign csr_raddr_o = csr_addr_i;
 
     always @(*) begin
-        if ((csr_addr_i == mem_csr_waddr_i) && (mem_csr_we_i == `WRITE_ENABLE)) begin
-            csr_rdata_forwarded = mem_csr_wdata_i;
-        end else begin
-            csr_rdata_forwarded = csr_rdata_i;
-        end
+        csr_rdata_forwarded = csr_rdata_i;
     end
 
     exe_type_r exe_type_r0 (

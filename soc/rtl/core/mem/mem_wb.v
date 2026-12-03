@@ -3,6 +3,7 @@
 module mem_wb (
     input wire                      clk_i,
     input wire                      rst_i,
+    input wire                      stall_i,
     input wire[`RADDR_WIDTH-1:0]    reg_waddr_i,
     input wire                      reg_we_i,
     input wire[`RDATA_WIDTH-1:0]    reg_wdata_i,
@@ -25,6 +26,8 @@ module mem_wb (
             csr_we_o <= `WRITE_DISABLE;
             csr_waddr_o <= {`CSR_ADDR_WIDTH{1'b0}};
             csr_wdata_o <= `ZERO;
+        end else if(stall_i == `STOP) begin
+            // Retain original value during cache miss
         end else begin
             reg_waddr_o <= reg_waddr_i;
             reg_we_o <= reg_we_i;

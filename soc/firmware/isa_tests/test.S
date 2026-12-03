@@ -4,6 +4,7 @@
 _start:
     # 初始化 x3 = 0，避免測試過程中途誤觸發 PASS/FAIL
     li x3, 0
+    li x15, 0
 
     # --- Test Case 1: CSRRWI (imm = 0x15) ---
     csrrwi x4, mscratch, 0x15   # mscratch <- 0x15, x4 <- 0

@@ -4,6 +4,7 @@ module pipe_crtl (
     input wire                  rst_i,
     input wire                  stallreq_from_id_i,
     input wire                  stallreq_from_exe_i,
+    input wire                  stallreq_from_mem_i,
     input wire                  jump_en_i,
     input wire[`ADDR_WIDTH-1:0] jump_addr_i,
     input wire                  int_en_i,
@@ -19,18 +20,21 @@ module pipe_crtl (
         flush_int_o = 1'b0;
         new_pc_o = `ZERO;
         if(rst_i == 1'b1) begin
+        // Reset state maintain default zeroed 
         end else begin
-            if(int_en_i) begin
+            if (stallreq_from_mem_i == `STOP) begin
+                stall_o = 6'b111111;
+            end else if (stallreq_from_exe_i == `STOP) begin
+                stall_o = 6'b001111;
+            end else if (stallreq_from_id_i == `STOP) begin
+                stall_o = 6'b000111;
+            end
+            if (int_en_i) begin
                 flush_int_o = 1'b1;
                 new_pc_o = isr_pc_i;
-            end else if(jump_en_i) begin
+            end else if (jump_en_i) begin
                 flush_jump_o = 1'b1;
                 new_pc_o = jump_addr_i;
-            end
-            if(stallreq_from_exe_i == `STOP) begin
-            stall_o = 6'b001111;
-            end else if(stallreq_from_id_i == `STOP) begin
-                stall_o = 6'b000111;
             end
         end
     end

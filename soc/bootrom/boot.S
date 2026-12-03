@@ -3,7 +3,15 @@
 _start:
     csrw mie, zero
     csrw mip, zero
-    li sp, 0x000FFFF0      # Stack 設在 1MB RAM 的最頂端
+    li sp, 0x000FFFF0
     call boot_main
-    li t0, 0x00000000      # 跳轉至 Main RAM 起始位址執行主程式！
+    lw t1, 0(zero)
+    li t2, 0x0500006f
+    nop
+    nop
+    beq t1, t2, 1f
+    li t0, 0x00000000
+    jr t0
+1:
+    li t0, 0x80000000
     jr t0

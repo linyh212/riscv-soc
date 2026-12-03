@@ -3,6 +3,7 @@
 module exe_mem (
     input wire                      clk_i,
     input wire                      rst_i,
+    input wire                      stall_i,
     // Inputs from EXE Stage
     input wire                      reg_we_i,
     input wire[`RADDR_WIDTH-1:0]    reg_waddr_i,
@@ -44,6 +45,8 @@ module exe_mem (
             csr_wdata_o <= `ZERO;
             exception_o <= `ZERO;
             exception_pc_o <= `ZERO;
+        end else if(stall_i == `STOP) begin
+            // Retain original value, freeze the pipeline during cache miss
         end else begin
             reg_we_o <= reg_we_i;
             reg_waddr_o <= reg_waddr_i;

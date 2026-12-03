@@ -49,7 +49,25 @@ module test_top (
     wire                        is_bootrom_if;
     reg                         is_bootrom_if_q;
     wire[`DATA_WIDTH-1:0]       ram_inst_o;
+    wire[`ADDR_WIDTH-1:0]       ram_inst_addr_o;
+    wire[`ADDR_WIDTH-1:0]       if_inst_addr;
     wire[`DATA_WIDTH-1:0]       bootrom_inst_o;
+
+    // --- I-Cache & D-Cache ---
+    wire                        icache_stallreq;
+    wire                        icache_mem_ce;
+    wire[`ADDR_WIDTH-1:0]       icache_mem_addr;
+    wire[`DATA_WIDTH-1:0]       dpram_inst_data;
+    wire                        dpram_inst_ready;
+    wire                        is_fence_i;
+    wire                        dcache_stallreq;
+    wire                        dcache_bus_req;
+    wire                        dcache_bus_we;
+    wire[3:0]                   dcache_bus_mem_op;
+    wire[`ADDR_WIDTH-1:0]       dcache_bus_addr;
+    wire[`DATA_WIDTH-1:0]       dcache_bus_wdata;
+    wire                        dpram_data_ready;
+    wire                        mem_stallreq;
 
     // --- ISA Test & Halt ---
     wire                        mem_halt_o;
@@ -65,8 +83,8 @@ module test_top (
     // --- Branch Predictor ---
     wire                        bp_pred_taken;
     wire[`ADDR_WIDTH-1:0]       bp_pred_target;
-    reg                         if_pred_taken_o;
-    reg[`ADDR_WIDTH-1:0]        if_pred_target_o;
+    wire                        inst_pred_taken;
+    wire[`ADDR_WIDTH-1:0]       inst_pred_target;
     wire                        if_id_pred_taken_o;
     wire[`ADDR_WIDTH-1:0]       if_id_pred_target_o;
     wire                        id_exe_pred_taken_o;
@@ -201,13 +219,18 @@ module test_top (
     assign rom_addr_i = (ctrl_flush_jump_o | ctrl_flush_int_o) ? ctrl_new_pc_o : pc_wire;
     assign is_bootrom_if = ((rom_addr_i & 32'hFFFFF000) == 32'h10000000);
     assign if_inst_o = is_bootrom_if_q ? bootrom_inst_o : ram_inst_o;
+    // Carry the PC that the I-cache captured with the returned instruction.
+    assign if_inst_addr = is_bootrom_if_q ? if_inst_addr_o : ram_inst_addr_o;
 
-    // --- System Bus Host & Device Connections ---
-    assign host_req[`HOST_CORE_PORT] = core_ram_ce_o;
-    assign host_addr[`HOST_CORE_PORT] = core_ram_addr_o;
-    assign host_we[`HOST_CORE_PORT] = core_ram_w_request_o;
-    assign host_wdata[`HOST_CORE_PORT] = core_ram_data_o;
-    assign core_ram_data_i = host_rdata[`HOST_CORE_PORT];
+    // --- Merge I-Cache/D-Cache freeze requests and decode fence.i ---
+    assign mem_stallreq = icache_stallreq | dcache_stallreq;
+    assign is_fence_i = (id_exe_inst_o[6:0] == 7'b0001111) && (id_exe_inst_o[14:12] == 3'b001);
+
+    // --- System Bus Host & Device Connections (by dcache) ---
+    assign host_req[`HOST_CORE_PORT] = dcache_bus_req;
+    assign host_addr[`HOST_CORE_PORT] = dcache_bus_addr;
+    assign host_we[`HOST_CORE_PORT] = dcache_bus_we;
+    assign host_wdata[`HOST_CORE_PORT] = dcache_bus_wdata;
     assign device_rdata[`DEV_CONSOLE] = 32'h0; // Console is write-only
 
     // --- PLIC Interrupt Sources ---
@@ -216,7 +239,9 @@ module test_top (
 
     // --- Memory-Mapped I/O Address Configuration ---
     assign cfg_device_addr_base[`DEV_RAM] = 32'h00000000;
-    assign cfg_device_addr_mask[`DEV_RAM] = ~32'h000FFFFF;
+    // The ISA test images are linked at 0x80000000 but share the simulator's
+    // physical RAM at address 0. Ignore address bit 31 for this RAM window.
+    assign cfg_device_addr_mask[`DEV_RAM] = 32'h7FF00000;
     assign cfg_device_addr_base[`DEV_CONSOLE] = 32'h00200000;
     assign cfg_device_addr_mask[`DEV_CONSOLE] = 32'hFFFFFF00;
     assign cfg_device_addr_base[`DEV_TIMER] = 32'h00300000;
@@ -228,14 +253,20 @@ module test_top (
     assign cfg_device_addr_base[`DEV_PLIC] = 32'h0C000000;
     assign cfg_device_addr_mask[`DEV_PLIC] = ~32'h003FFFFF;
 
-    // --- Sequential Fetch & Control Registers ---
+    reg flush_jump_pending;
     always @(posedge clk_i) begin
         if (rst_i == 1'b1) begin
+            flush_jump_pending <= 1'b0;
             ctrl_flush_jump_delay <= 1'b0;
+        end else if (crtl_stall_o[0] == `STOP) begin
+            if (ctrl_flush_jump_o)
+                flush_jump_pending <= 1'b1;
         end else begin
-            ctrl_flush_jump_delay <= ctrl_flush_jump_o;
+            ctrl_flush_jump_delay <= ctrl_flush_jump_o | flush_jump_pending;
+            flush_jump_pending <= 1'b0;
         end
     end
+
     always @(posedge clk_i) begin
         if (rst_i == 1'b1) begin
             if_inst_addr_o <= `ZERO;
@@ -250,17 +281,6 @@ module test_top (
             is_bootrom_if_q <= is_bootrom_if;
         end
     end
-    always @(posedge clk_i || ctrl_flush_jump_o || ctrl_flush_int_o) begin
-        if(rst_i == 1'b1) begin
-            if_pred_taken_o <= 1'b0;
-            if_pred_target_o <= `ZERO;
-        end else if (crtl_stall_o[0] == `NOSTOP) begin
-            if_pred_taken_o <= bp_pred_taken;
-            if_pred_target_o <= bp_pred_target;
-        end
-    end
-
-    // --- Core Pipeline Modules ---
     pc_reg pc_reg0 (
         .clk_i(clk_i),
         .rst_i(rst_i),
@@ -279,10 +299,14 @@ module test_top (
     ) bp0 (
         .clk_i(clk_i),
         .rst_i(rst_i),
-        .if_pc_i(rom_addr_i),
+        .if_pc_i(pc_wire),
         .pred_taken_o(bp_pred_taken),
         .pred_target_o(bp_pred_target),
+        .inst_pc_i(if_inst_addr),
+        .inst_pred_taken_o(inst_pred_taken),
+        .inst_pred_target_o(inst_pred_target),
         .exe_is_bj_i(exe_bp_update_en),
+        .exe_is_jalr_i(id_exe_inst_o[6:0] == `INST_TYPE_JALR),
         .exe_pc_i(id_exe_inst_addr_o),
         .exe_actual_taken_i(exe_bp_actual_taken),
         .exe_actual_target_i(exe_bp_actual_target)
@@ -291,11 +315,16 @@ module test_top (
         .clk_i(clk_i),
         .rst_i(rst_i),
         .stall_i(crtl_stall_o[2:1]),
+        .fetch_stall_i(icache_stallreq),
+        .fetch_pending_i(!is_bootrom_if_q && (ram_inst_o != `NOP) && (ram_inst_addr_o != if_id_inst_addr_o)),
         .flush_jump_i(ctrl_flush_fetch_o),
-        .inst_addr_i(if_inst_addr_o),
+        .redirect_valid_i(ctrl_flush_jump_o | ctrl_flush_int_o),
+        .fence_i_i(is_fence_i),
+        .redirect_target_i(ctrl_new_pc_o),
+        .inst_addr_i(if_inst_addr),
         .inst_i(if_inst_o),
-        .pred_taken_i(if_pred_taken_o),
-        .pred_target_i(if_pred_target_o),
+        .pred_taken_i(inst_pred_taken),
+        .pred_target_i(inst_pred_target),
         .inst_addr_o(if_id_inst_addr_o),
         .inst_o(if_id_inst_o),
         .pred_taken_o(if_id_pred_taken_o),
@@ -417,6 +446,7 @@ module test_top (
     exe_mem exe_mem0 (
         .clk_i(clk_i),
         .rst_i(rst_i),
+        .stall_i(crtl_stall_o[4]),
         .reg_waddr_i(exe_reg_waddr_o),
         .reg_we_i(exe_reg_we_o),
         .reg_wdata_i(exe_reg_wdata_o),
@@ -473,6 +503,7 @@ module test_top (
     mem_wb mem_wb0 (
         .clk_i(clk_i),
         .rst_i(rst_i),
+        .stall_i(crtl_stall_o[5]),
         .reg_waddr_i(mem_reg_waddr_o),
         .reg_we_i(mem_reg_we_o),
         .reg_wdata_i(mem_reg_wdata_o),
@@ -490,6 +521,7 @@ module test_top (
         .rst_i(rst_i),
         .stallreq_from_id_i(id_stallreq_o),
         .stallreq_from_exe_i(exe_stallreq_o),
+        .stallreq_from_mem_i(mem_stallreq),
         .jump_en_i(exe_jump_enable_o),
         .jump_addr_i(exe_jump_addr_o),
         .int_en_i(interrupt_flush_o),
@@ -553,7 +585,48 @@ module test_top (
         .mstatus_ie_clear_i(interrupt_mstatus_ie_clear_o),
         .mstatus_ie_set_i(interrupt_mstatus_ie_set_o)
     );
-    // --- System Bus & Peripherals ---
+    icache #(
+        .NUM_LINES(256),
+        .INDEX_BITS(8),
+        .OFFSET_BITS(8)
+    ) icache0 (
+        .clk_i(clk_i),
+        .rst_i(rst_i),
+        .flush_i(is_fence_i),
+        .pipe_stall_i(crtl_stall_o[0]),
+        .ce_i(ce_wire && !is_bootrom_if_q && !ctrl_flush_fetch_o),
+        .addr_i(if_inst_addr_o),
+        .inst_o(ram_inst_o),
+        .inst_addr_o(ram_inst_addr_o),
+        .stallreq_o(icache_stallreq),
+        .mem_ce_o(icache_mem_ce),
+        .mem_addr_o(icache_mem_addr),
+        .mem_data_i(dpram_inst_data),
+        .mem_ready_i(dpram_inst_ready)
+    );
+    dcache #(
+        .NUM_LINES(256),
+        .INDEX_BITS(8),
+        .OFFSET_BITS(4)
+    ) dcache0 (
+        .clk_i(clk_i),
+        .rst_i(rst_i),
+        .pipe_stall_i(crtl_stall_o[4]),
+        .ce_i(core_ram_ce_o),
+        .we_i(core_ram_w_request_o),
+        .mem_op_i(exe_mem_mem_op_o),
+        .addr_i(core_ram_addr_o),
+        .wdata_i(core_ram_data_o),
+        .rdata_o(core_ram_data_i),
+        .stallreq_o(dcache_stallreq),
+        .bus_req_o(dcache_bus_req),
+        .bus_we_o(dcache_bus_we),
+        .bus_mem_op_o(dcache_bus_mem_op),
+        .bus_addr_o(dcache_bus_addr),
+        .bus_wdata_o(dcache_bus_wdata),
+        .bus_rdata_i(host_rdata[`HOST_CORE_PORT]),
+        .bus_ready_i(dpram_data_ready)
+    );
     bus #(
         .NrDevices(NrDevices),
         .NrHosts(NrHosts),
@@ -579,18 +652,20 @@ module test_top (
     dpram #(
         .RAM_SIZE(MemSize),
         .RAM_ADDR_WIDTH(MemAddrWidth)
-    ) data_ram0 (
+    ) dpram0 (
         .clk_i(clk_i),
         .rst_i(rst_i),
         .ce_i(device_req[`DEV_RAM]),
+        .data_ready_o(dpram_data_ready),
         .addr_i(device_addr[`DEV_RAM]),
         .we_i(device_we[`DEV_RAM]),
         .data_i(device_wdata[`DEV_RAM]),
         .data_o(device_rdata[`DEV_RAM]),
-        .mem_op_i(exe_mem_mem_op_o),
-        .inst_ce_i(ce_wire && (crtl_stall_o[0] == `NOSTOP) && !is_bootrom_if),
-        .pc_i(rom_addr_i),
-        .inst_o(ram_inst_o)
+        .mem_op_i(dcache_bus_mem_op),
+        .inst_ce_i(icache_mem_ce),
+        .pc_i(icache_mem_addr),
+        .inst_o(dpram_inst_data),
+        .inst_ready_o(dpram_inst_ready)
     );
     boot_rom #(
         .ROM_SIZE(4096),

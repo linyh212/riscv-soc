@@ -50,7 +50,7 @@ all: run
 # --------------------------------------------------
 # Firmware Compilation Rules
 # --------------------------------------------------
-$(ISA_TEST_BIN):
+$(ISA_TEST_BIN): soc/firmware/isa_tests/test.S
 	$(MAKE) -C soc/firmware/isa_tests
 
 build_c_fw:

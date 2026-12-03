@@ -45,7 +45,6 @@ module id (
     wire[4:0] rs2 = inst_i[24:20];
     wire[6:0] funct7 = inst_i[31:25];
 
-    // Load-Use Hazard
     wire is_load_hazard = pre_inst_is_load_i && (exe_rd_i != `ZERO_REG) && ((reg1_re_o && (rs1 == exe_rd_i)) || (reg2_re_o && (rs2 == exe_rd_i)));
     always @(*) begin
         if(is_load_hazard) stallreq_o = `STOP;
@@ -231,6 +230,9 @@ module id (
                     reg_we_o = `WRITE_ENABLE;
                     reg_waddr_o = rd;
                 end
+                7'b0001111: begin
+                    inst_o = inst_i;
+                end
                 `INST_TYPE_SYSTEM: begin
                     case (funct3)
                         `INST_CSRRW: begin
@@ -330,7 +332,6 @@ module id (
             endcase
         end
     end
-    // Data Forwarding
     always @(*) begin
         if(rst_i == 1'b1) begin
             op1_o = `ZERO;
