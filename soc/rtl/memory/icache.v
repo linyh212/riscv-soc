@@ -13,6 +13,7 @@ module icache #(
     input wire[`ADDR_WIDTH-1:0] addr_i,
     output reg[`DATA_WIDTH-1:0] inst_o,
     output reg[`ADDR_WIDTH-1:0] inst_addr_o,
+    output reg                  inst_valid_o,
     output wire                 stallreq_o,
     output reg                  mem_ce_o,
     output reg[`ADDR_WIDTH-1:0] mem_addr_o,
@@ -51,6 +52,7 @@ module icache #(
             miss_addr_reg <= `ZERO;
             inst_o <= `NOP;
             inst_addr_o <= `ZERO;
+            inst_valid_o <= 1'b0;
             mem_ce_o <= 1'b0;
             mem_addr_o <= `ZERO;
             for (i = 0; i < NUM_LINES; i = i + 1) begin
@@ -63,6 +65,7 @@ module icache #(
             state <= STATE_IDLE;
             inst_o <= `NOP;
             inst_addr_o <= `ZERO;
+            inst_valid_o <= 1'b0;
             mem_ce_o <= 1'b0;
         end else begin
             case (state)
@@ -72,12 +75,14 @@ module icache #(
                             if (!pipe_stall_i) begin
                                 inst_o <= data_mem[req_index][req_offset];
                                 inst_addr_o <= addr_i;
+                                inst_valid_o <= 1'b1;
                             end
                             mem_ce_o <= 1'b0;
                         end else begin
                             state <= STATE_REFILL;
                             refill_word_cnt <= {WORD_COUNT_BITS{1'b0}};
                             miss_addr_reg <= addr_i;
+                            inst_valid_o <= 1'b0;
                             mem_ce_o <= 1'b1;
                             mem_addr_o <= {addr_i[31:OFFSET_BITS], {OFFSET_BITS{1'b0}}};
                         end
@@ -86,10 +91,10 @@ module icache #(
                         if (!pipe_stall_i) begin
                             inst_o <= `NOP;
                             inst_addr_o <= addr_i;
+                            inst_valid_o <= 1'b0;
                         end
                     end
                 end
-
                 STATE_REFILL: begin
                     if (mem_ready_i) begin
                         data_mem[miss_index][refill_word_cnt] <= mem_data_i;
@@ -100,6 +105,7 @@ module icache #(
                             mem_ce_o <= 1'b0;
                             inst_o <= (miss_offset == WORDS_PER_LINE - 1) ? mem_data_i : data_mem[miss_index][miss_offset];
                             inst_addr_o <= miss_addr_reg;
+                            inst_valid_o <= 1'b1;
                         end else begin
                             refill_word_cnt <= refill_word_cnt + {{(WORD_COUNT_BITS-1){1'b0}}, 1'b1};
                             mem_addr_o <= {miss_addr_reg[31:OFFSET_BITS], (refill_word_cnt + {{(WORD_COUNT_BITS-1){1'b0}}, 1'b1}), 2'b00};

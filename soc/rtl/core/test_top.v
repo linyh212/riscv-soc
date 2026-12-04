@@ -50,8 +50,11 @@ module test_top (
     reg                         is_bootrom_if_q;
     wire[`DATA_WIDTH-1:0]       ram_inst_o;
     wire[`ADDR_WIDTH-1:0]       ram_inst_addr_o;
+    wire                        ram_inst_valid_o;
     wire[`ADDR_WIDTH-1:0]       if_inst_addr;
     wire[`DATA_WIDTH-1:0]       bootrom_inst_o;
+    wire                        if_inst_valid;
+    reg                         bootrom_inst_valid_q;
 
     // --- I-Cache & D-Cache ---
     wire                        icache_stallreq;
@@ -179,7 +182,6 @@ module test_top (
     wire                        pre_inst_is_load;
     wire                        ctrl_flush_jump_o;
     wire                        ctrl_flush_int_o;
-    reg                         ctrl_flush_jump_delay;
     wire                        ctrl_flush_fetch_o;
     wire[`ADDR_WIDTH-1:0]       ctrl_new_pc_o;
 
@@ -215,11 +217,11 @@ module test_top (
     // --- Pipeline Hazard & Fetch Control ---
     assign pre_inst_is_load = (id_exe_inst_o[6:0] == `INST_TYPE_L);
     assign core_ram_ce_o = (core_ram_w_request_o || (exe_mem_mem_op_o != 4'b0));
-    assign ctrl_flush_fetch_o = ctrl_flush_jump_o | ctrl_flush_int_o | ctrl_flush_jump_delay;
+    assign ctrl_flush_fetch_o = ctrl_flush_jump_o | ctrl_flush_int_o;
     assign rom_addr_i = (ctrl_flush_jump_o | ctrl_flush_int_o) ? ctrl_new_pc_o : pc_wire;
     assign is_bootrom_if = ((rom_addr_i & 32'hFFFFF000) == 32'h10000000);
     assign if_inst_o = is_bootrom_if_q ? bootrom_inst_o : ram_inst_o;
-    // Carry the PC that the I-cache captured with the returned instruction.
+    assign if_inst_valid = is_bootrom_if_q ? bootrom_inst_valid_q : ram_inst_valid_o;
     assign if_inst_addr = is_bootrom_if_q ? if_inst_addr_o : ram_inst_addr_o;
 
     // --- Merge I-Cache/D-Cache freeze requests and decode fence.i ---
@@ -239,8 +241,6 @@ module test_top (
 
     // --- Memory-Mapped I/O Address Configuration ---
     assign cfg_device_addr_base[`DEV_RAM] = 32'h00000000;
-    // The ISA test images are linked at 0x80000000 but share the simulator's
-    // physical RAM at address 0. Ignore address bit 31 for this RAM window.
     assign cfg_device_addr_mask[`DEV_RAM] = 32'h7FF00000;
     assign cfg_device_addr_base[`DEV_CONSOLE] = 32'h00200000;
     assign cfg_device_addr_mask[`DEV_CONSOLE] = 32'hFFFFFF00;
@@ -253,20 +253,6 @@ module test_top (
     assign cfg_device_addr_base[`DEV_PLIC] = 32'h0C000000;
     assign cfg_device_addr_mask[`DEV_PLIC] = ~32'h003FFFFF;
 
-    reg flush_jump_pending;
-    always @(posedge clk_i) begin
-        if (rst_i == 1'b1) begin
-            flush_jump_pending <= 1'b0;
-            ctrl_flush_jump_delay <= 1'b0;
-        end else if (crtl_stall_o[0] == `STOP) begin
-            if (ctrl_flush_jump_o)
-                flush_jump_pending <= 1'b1;
-        end else begin
-            ctrl_flush_jump_delay <= ctrl_flush_jump_o | flush_jump_pending;
-            flush_jump_pending <= 1'b0;
-        end
-    end
-
     always @(posedge clk_i) begin
         if (rst_i == 1'b1) begin
             if_inst_addr_o <= `ZERO;
@@ -277,10 +263,13 @@ module test_top (
     always @(posedge clk_i) begin
         if (rst_i == 1'b1) begin
             is_bootrom_if_q <= 1'b1;
+            bootrom_inst_valid_q <= 1'b0;
         end else if (crtl_stall_o[0] == `NOSTOP) begin
             is_bootrom_if_q <= is_bootrom_if;
+            bootrom_inst_valid_q <= ce_wire && is_bootrom_if;
         end
     end
+
     pc_reg pc_reg0 (
         .clk_i(clk_i),
         .rst_i(rst_i),
@@ -299,7 +288,7 @@ module test_top (
     ) bp0 (
         .clk_i(clk_i),
         .rst_i(rst_i),
-        .if_pc_i(pc_wire),
+        .if_pc_i(rom_addr_i),
         .pred_taken_o(bp_pred_taken),
         .pred_target_o(bp_pred_target),
         .inst_pc_i(if_inst_addr),
@@ -315,14 +304,14 @@ module test_top (
         .clk_i(clk_i),
         .rst_i(rst_i),
         .stall_i(crtl_stall_o[2:1]),
-        .fetch_stall_i(icache_stallreq),
-        .fetch_pending_i(!is_bootrom_if_q && (ram_inst_o != `NOP) && (ram_inst_addr_o != if_id_inst_addr_o)),
+        .fetch_pending_i(if_inst_valid &&
+                         (if_inst_addr != if_id_inst_addr_o)),
         .flush_jump_i(ctrl_flush_fetch_o),
         .redirect_valid_i(ctrl_flush_jump_o | ctrl_flush_int_o),
-        .fence_i_i(is_fence_i),
         .redirect_target_i(ctrl_new_pc_o),
         .inst_addr_i(if_inst_addr),
         .inst_i(if_inst_o),
+        .inst_valid_i(if_inst_valid),
         .pred_taken_i(inst_pred_taken),
         .pred_target_i(inst_pred_target),
         .inst_addr_o(if_id_inst_addr_o),
@@ -588,7 +577,7 @@ module test_top (
     icache #(
         .NUM_LINES(256),
         .INDEX_BITS(8),
-        .OFFSET_BITS(8)
+        .OFFSET_BITS(4)
     ) icache0 (
         .clk_i(clk_i),
         .rst_i(rst_i),
@@ -598,6 +587,7 @@ module test_top (
         .addr_i(if_inst_addr_o),
         .inst_o(ram_inst_o),
         .inst_addr_o(ram_inst_addr_o),
+        .inst_valid_o(ram_inst_valid_o),
         .stallreq_o(icache_stallreq),
         .mem_ce_o(icache_mem_ce),
         .mem_addr_o(icache_mem_addr),

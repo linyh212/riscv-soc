@@ -31,7 +31,6 @@ module dcache #(
     reg[1:0]                state;
     reg[1:0]                refill_cnt;
     reg[`ADDR_WIDTH-1:0]    saved_addr;
-    reg                     write_done_q;
     reg                     valid_mem[0:NUM_LINES-1];
     reg[TAG_BITS-1:0]       tag_mem[0:NUM_LINES-1];
     reg[31:0]               data_mem[0:NUM_LINES-1][0:3];
@@ -51,7 +50,7 @@ module dcache #(
 
     wire[INDEX_BITS-1:0] saved_index = saved_addr[INDEX_BITS+OFFSET_BITS-1:OFFSET_BITS];
     wire[TAG_BITS-1:0] saved_tag = saved_addr[`ADDR_WIDTH-1:INDEX_BITS+OFFSET_BITS];
-    reg[31:0]            updated_word;
+    reg[31:0]               updated_word;
 
     always @(*) begin
         rdata_o = `ZERO;
@@ -67,7 +66,7 @@ module dcache #(
                     if (!is_cacheable) begin
                         rdata_o = bus_rdata_i;
                         stallreq_o = 1'b0;
-                        bus_req_o = 1'b1;
+                        bus_req_o = !we_i || !pipe_stall_i;
                         bus_we_o = we_i;
                         bus_addr_o = addr_i;
                         bus_wdata_o = wdata_i;
@@ -78,7 +77,7 @@ module dcache #(
                         end else begin
                             stallreq_o = 1'b1;
                         end
-                    end else if (!write_done_q) begin
+                    end else begin
                         stallreq_o = 1'b1;
                     end
                 end
@@ -128,14 +127,10 @@ module dcache #(
             state <= STATE_IDLE;
             refill_cnt <= 2'd0;
             saved_addr <= `ZERO;
-            write_done_q <= 1'b0;
             for (i = 0; i < NUM_LINES; i = i + 1) begin
                 valid_mem[i] <= 1'b0;
             end
         end else begin
-            if (!pipe_stall_i) begin
-                write_done_q <= 1'b0;
-            end
             case (state)
                 STATE_IDLE: begin
                     if (ce_i && is_cacheable) begin
@@ -143,7 +138,7 @@ module dcache #(
                             state <= STATE_REFILL;
                             saved_addr <= addr_i;
                             refill_cnt <= 2'd0;
-                        end else if (we_i && !write_done_q) begin
+                        end else if (we_i) begin
                             state <= STATE_WRITE;
                             if (cache_hit) begin
                                 data_mem[req_index][req_word] <= updated_word;
@@ -166,7 +161,6 @@ module dcache #(
                 STATE_WRITE: begin
                     if (bus_ready_i) begin
                         state <= STATE_IDLE;
-                        write_done_q <= 1'b1;
                     end
                 end
                 default: state <= STATE_IDLE;
