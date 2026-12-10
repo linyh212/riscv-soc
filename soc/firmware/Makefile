@@ -21,10 +21,10 @@ all: $(TESTS)
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
-plic_test.elf: boot.o plic_test.o util.o kprintf.o
-	$(CC) $(CFLAGS) -T link.ld -o $@ $^
+plic_test.elf: boot.o plic_test.o util.o kprintf.o link.ld
+	$(CC) $(CFLAGS) -T link.ld -o $@ boot.o plic_test.o util.o kprintf.o
 
-$(TARGET).elf: $(OBJS)
+$(TARGET).elf: $(OBJS) link.ld
 	$(CC) $(CFLAGS) -T link.ld -o $@ $(OBJS)
 
 %.bin: %.elf

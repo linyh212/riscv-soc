@@ -37,7 +37,7 @@ make build_cm
 make coremark
 ```
 
-The firmware outputs execution logs via the MMIO Console. Upon normal completion, it displays `[RESULT] PASS`; if the simulation cycle limit is exceeded, it reports a Timeout.
+The simulation build defaults to 120 CoreMark iterations so the run meets CoreMark's minimum 10-second duration and stays within the Verilator cycle budget. Set `COREMARK_ITERATIONS` to change the count. The firmware outputs execution logs via the MMIO Console. Upon normal completion, it displays `[RESULT] PASS`; if the simulation cycle limit is exceeded, it reports a Timeout.
 
 ## ISA Testing
 

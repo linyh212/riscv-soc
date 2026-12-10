@@ -24,39 +24,35 @@ module dcache #(
     input wire                  bus_ready_i
 );
     localparam TAG_BITS = `ADDR_WIDTH - INDEX_BITS - OFFSET_BITS;
-    localparam STATE_IDLE = 2'd0;
-    localparam STATE_REFILL = 2'd1;
-    localparam STATE_WRITE = 2'd2;
-    localparam STATE_WRITE_DONE = 2'd3;
-
-    reg[1:0]                state;
+    localparam STATE_IDLE = 3'd0;
+    localparam STATE_REFILL = 3'd1;
+    localparam STATE_WRITE = 3'd2;
+    localparam STATE_WRITE_DONE = 3'd3;
+    localparam STATE_MMIO = 3'd4;
+    localparam STATE_MMIO_DONE = 3'd5;
+    reg[2:0]                state;
     reg[1:0]                refill_cnt;
     /* verilator lint_off UNUSEDSIGNAL */
     reg[`ADDR_WIDTH-1:0]    saved_addr;
     /* verilator lint_on UNUSEDSIGNAL */
-    reg                     mmio_done;
-
+    reg[`DATA_WIDTH-1:0]    mmio_rdata_q;
     reg                     valid_mem[0:NUM_LINES-1];
     reg[TAG_BITS-1:0]       tag_mem[0:NUM_LINES-1];
     reg[31:0]               data_mem[0:NUM_LINES-1][0:3];
-
     wire is_cacheable = (addr_i[31:20] == 12'h000);
     wire[INDEX_BITS-1:0] req_index = addr_i[INDEX_BITS+OFFSET_BITS-1:OFFSET_BITS];
     wire[TAG_BITS-1:0] req_tag = addr_i[`ADDR_WIDTH-1:INDEX_BITS+OFFSET_BITS];
     wire[1:0] req_word = addr_i[3:2];
     wire[1:0] req_byte = addr_i[1:0];
-
     wire cache_hit = valid_mem[req_index] && (tag_mem[req_index] == req_tag);
     wire[31:0] raw_word = data_mem[req_index][req_word];
     wire[31:0] shifted_rdata = (req_byte == 2'd0) ? raw_word :
                                (req_byte == 2'd1) ? {8'b0, raw_word[31:8]} :
                                (req_byte == 2'd2) ? {16'b0, raw_word[31:16]} :
                                                     {24'b0, raw_word[31:24]};
-
     wire[INDEX_BITS-1:0] saved_index = saved_addr[INDEX_BITS+OFFSET_BITS-1:OFFSET_BITS];
     wire[TAG_BITS-1:0] saved_tag = saved_addr[`ADDR_WIDTH-1:INDEX_BITS+OFFSET_BITS];
     reg[31:0]               updated_word;
-
     always @(*) begin
         rdata_o = `ZERO;
         stallreq_o = 1'b0;
@@ -69,12 +65,7 @@ module dcache #(
             STATE_IDLE: begin
                 if (ce_i) begin
                     if (!is_cacheable) begin
-                        rdata_o = bus_rdata_i;
-                        stallreq_o = !mmio_done && !bus_ready_i;
-                        bus_req_o = !mmio_done;
-                        bus_we_o = we_i && !mmio_done;
-                        bus_addr_o = addr_i;
-                        bus_wdata_o = wdata_i;
+                        stallreq_o = 1'b1;
                     end else if (!we_i) begin
                         if (cache_hit) begin
                             rdata_o = shifted_rdata;
@@ -103,6 +94,20 @@ module dcache #(
                 bus_wdata_o = wdata_i;
             end
             STATE_WRITE_DONE: begin
+                stallreq_o = 1'b0;
+                bus_req_o = 1'b0;
+                bus_we_o = 1'b0;
+            end
+            STATE_MMIO: begin
+                stallreq_o = 1'b1;
+                bus_req_o = 1'b1;
+                bus_we_o = we_i;
+                bus_mem_op_o = mem_op_i;
+                bus_addr_o = addr_i;
+                bus_wdata_o = wdata_i;
+            end
+            STATE_MMIO_DONE: begin
+                rdata_o = mmio_rdata_q;
                 stallreq_o = 1'b0;
                 bus_req_o = 1'b0;
                 bus_we_o = 1'b0;
@@ -137,20 +142,17 @@ module dcache #(
             state <= STATE_IDLE;
             refill_cnt <= 2'd0;
             saved_addr <= `ZERO;
-            mmio_done <= 1'b0;
+            mmio_rdata_q <= `ZERO;
             for (i = 0; i < NUM_LINES; i = i + 1) begin
                 valid_mem[i] <= 1'b0;
             end
         end else begin
-            if (!pipe_stall_i) begin
-                mmio_done <= 1'b0;
-            end else if (state == STATE_IDLE && ce_i && !is_cacheable && bus_ready_i) begin
-                mmio_done <= 1'b1;
-            end
             case (state)
                 STATE_IDLE: begin
-                    if (ce_i && is_cacheable) begin
-                        if (!we_i && !cache_hit) begin
+                    if (ce_i) begin
+                        if (!is_cacheable) begin
+                            state <= STATE_MMIO;
+                        end else if (!we_i && !cache_hit) begin
                             state <= STATE_REFILL;
                             saved_addr <= addr_i;
                             refill_cnt <= 2'd0;
@@ -180,6 +182,17 @@ module dcache #(
                     end
                 end
                 STATE_WRITE_DONE: begin
+                    if (!pipe_stall_i) begin
+                        state <= STATE_IDLE;
+                    end
+                end
+                STATE_MMIO: begin
+                    if (bus_ready_i) begin
+                        mmio_rdata_q <= bus_rdata_i;
+                        state <= STATE_MMIO_DONE;
+                    end
+                end
+                STATE_MMIO_DONE: begin
                     if (!pipe_stall_i) begin
                         state <= STATE_IDLE;
                     end

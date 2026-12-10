@@ -33,7 +33,7 @@ module id_exe (
     output reg[`ADDR_WIDTH-1:0]     exception_pc_o
 );
     always @(posedge clk_i) begin
-        if(rst_i == 1'b1 || flush_jump_i == 1'b1) begin
+        if(rst_i == 1'b1) begin
             inst_o <= `NOP;
             inst_addr_o <= `ZERO;
             op1_o <= `ZERO;
@@ -57,6 +57,19 @@ module id_exe (
             csr_addr_o <= csr_addr_o;
             exception_o <= exception_o;
             exception_pc_o <= exception_pc_o;
+        end else if(flush_jump_i == 1'b1) begin
+            inst_o <= `NOP;
+            inst_addr_o <= `ZERO;
+            op1_o <= `ZERO;
+            op2_o <= `ZERO;
+            reg_we_o <= `WRITE_DISABLE;
+            reg_waddr_o <= `ZERO_REG;
+            csr_we_o <= `WRITE_DISABLE;
+            csr_addr_o <= {`CSR_ADDR_WIDTH{1'b0}};
+            exception_o <= `ZERO;
+            exception_pc_o <= `ZERO;
+            pred_taken_o <= 1'b0;
+            pred_target_o <= `ZERO;
         end else if(stall_i[2] == `STOP) begin
             inst_o <= `NOP;
             inst_addr_o <= `ZERO;

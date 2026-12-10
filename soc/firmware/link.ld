@@ -2,8 +2,8 @@ OUTPUT_ARCH(riscv)
 
 MEMORY
 {
-    ram   : ORIGIN = 0x00000000, LENGTH = 0x100000 /* 1MB RAM */
-    stack : ORIGIN = 0x001F8000, LENGTH = 0x2000   /* 8KB Stack */
+    ram   : ORIGIN = 0x00000000, LENGTH = 0x000F8000 /* 1MB RAM, reserving stack */
+    stack : ORIGIN = 0x000F8000, LENGTH = 0x2000     /* 8KB Stack */
 }
 
 _min_stack    = 0x2000;

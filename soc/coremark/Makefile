@@ -17,7 +17,9 @@ CFLAGS     = $(ARCH_FLAGS) -O2 -Wall -g \
              -falign-functions=4 -falign-jumps=4 -falign-loops=4 \
              -fno-builtin-printf -fno-builtin-malloc -nostdlib \
              -I. -I$(FIRMWARE_DIR) \
-             -DITERATIONS=1000 -DPERFORMANCE_RUN=1 -DFLAGS_STR="\"-O2\""
+             -DITERATIONS=$(ITERATIONS) -DPERFORMANCE_RUN=1 -DFLAGS_STR="\"-O2\""
+
+ITERATIONS ?= 1000
 
 LDFLAGS    = -T $(FIRMWARE_DIR)/link.ld -nostartfiles -Wl,-Map=$(PROGRAM).map
 
@@ -38,7 +40,7 @@ OBJS     = $(ASM_SRCS:.S=.o) $(C_SRCS:.c=.o)
 
 all: $(PROGRAM).bin $(PROGRAM).dump
 
-$(PROGRAM).elf: $(OBJS)
+$(PROGRAM).elf: $(OBJS) $(FIRMWARE_DIR)/link.ld
 	$(CC) $(ARCH_FLAGS) $(LDFLAGS) $(OBJS) -lgcc -o $@
 
 $(PROGRAM).bin: $(PROGRAM).elf

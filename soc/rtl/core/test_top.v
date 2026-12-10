@@ -1,14 +1,23 @@
 `include "defines.v"
 
 module test_top (
-    input wire                      clk_i,
-    input wire                      rst_i,
-    output wire[`ADDR_WIDTH-1:0]    pc_o,
-    output wire[`DATA_WIDTH-1:0]    if_inst_o,
-    output wire[`DATA_WIDTH-1:0]    if_id_inst_o,
-    output wire[`RDATA_WIDTH-1:0]   id_op1_o,
-    output wire[`RDATA_WIDTH-1:0]   id_op2_o,
-    output wire                     halt_o
+    input  wire                     clk_i,
+    input  wire                     rst_i,
+    output wire [`ADDR_WIDTH-1:0]   pc_o,
+    output wire [`DATA_WIDTH-1:0]   if_inst_o,
+    output wire [`DATA_WIDTH-1:0]   if_id_inst_o,
+    output wire [`RDATA_WIDTH-1:0]  id_op1_o,
+    output wire [`RDATA_WIDTH-1:0]  id_op2_o,
+    output wire                     halt_o,
+    // External Peripheral Pins (Chip Boundary)
+    output wire                     uart_tx_o,
+    input  wire                     uart_rx_i,
+    input  wire [31:0]              gpio_in_i,
+    output wire [31:0]              gpio_out_o,
+    output wire [31:0]              gpio_dir_o,
+    input  wire                     i2c_slave_sda_i,
+    output wire                     i2c_scl_bus_o,
+    output wire                     i2c_sda_bus_o
 );
     localparam int NrDevices = 7;
     localparam int NrHosts = 1;
@@ -211,22 +220,13 @@ module test_top (
     wire                        interrupt_flush_o;
     wire[`DATA_WIDTH-1:0]       interrupt_new_pc_o;
 
-    // --- APB Peripherals Internal Wires & Virtual Loopback ---
-    wire                        uart_tx;
-    wire                        uart_rx;
-    wire[31:0]                  gpio_in;
-    wire[31:0]                  gpio_out;
-    /* verilator lint_off UNUSEDSIGNAL */
-    wire[31:0]                  gpio_dir;
-    wire                        i2c_scl_o, i2c_scl_oen;
-    wire                        i2c_sda_o, i2c_sda_oen;
-    /* verilator lint_on UNUSEDSIGNAL */
-    wire                        i2c_scl_i;
-    wire                        i2c_sda_i;
-    assign uart_rx = uart_tx;
-    assign gpio_in = {gpio_out[15:0], 16'h0000};
-    assign i2c_scl_i = i2c_scl_oen ? 1'b1 : i2c_scl_o;
-    assign i2c_sda_i = i2c_sda_oen ? 1'b1 : i2c_sda_o;
+    // GPIO + UART + I2C
+    wire i2c_scl_o, i2c_scl_oen;
+    wire i2c_sda_o, i2c_sda_oen;
+    wire i2c_scl_bus = i2c_scl_oen ? 1'b1 : i2c_scl_o;
+    wire i2c_sda_bus = (i2c_sda_oen ? 1'b1 : i2c_sda_o) & i2c_slave_sda_i;
+    assign i2c_scl_bus_o = i2c_scl_bus;
+    assign i2c_sda_bus_o = i2c_sda_bus;
 
     // --- Top-Level & System Status Outputs ---
     assign pc_o = pc_wire;
@@ -752,15 +752,15 @@ module test_top (
         .uart_irq_o(uart_irq),
         .gpio_irq_o(gpio_irq),
         .i2c_irq_o(i2c_irq),
-        .uart_tx_o(uart_tx),
-        .uart_rx_i(uart_rx),
-        .gpio_in_i(gpio_in),
-        .gpio_out_o(gpio_out),
-        .gpio_dir_o(gpio_dir),
-        .i2c_scl_i(i2c_scl_i),
+        .uart_tx_o(uart_tx_o),
+        .uart_rx_i(uart_rx_i),
+        .gpio_in_i(gpio_in_i),
+        .gpio_out_o(gpio_out_o),
+        .gpio_dir_o(gpio_dir_o),
+        .i2c_scl_i(i2c_scl_bus),
         .i2c_scl_o(i2c_scl_o),
         .i2c_scl_oen_o(i2c_scl_oen),
-        .i2c_sda_i(i2c_sda_i),
+        .i2c_sda_i(i2c_sda_bus),
         .i2c_sda_o(i2c_sda_o),
         .i2c_sda_oen_o(i2c_sda_oen)
     );
