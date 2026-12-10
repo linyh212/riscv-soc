@@ -24,6 +24,9 @@ BOOTROM_BIN  = $(BOOTROM_DIR)/bootrom.bin
 # --------------------------------------------------
 V_SRC    = soc/rtl/core/test_top.v
 V_SRC   += $(wildcard soc/rtl/device/*.v)
+V_SRC   += soc/rtl/device/ip/apb_gpio/rtl/apb_gpio.sv
+V_SRC   += $(wildcard soc/rtl/device/ip/apb_i2c/*.sv)
+V_SRC   += soc/rtl/device/ip/apb_uart/src/apb_uart.sv
 V_SRC   += soc/rtl/core/pipe_crtl.v
 V_SRC   += $(wildcard soc/rtl/core/interrupt_ctrl.v)
 V_SRC   += $(wildcard soc/rtl/core/if/*.v)
@@ -33,7 +36,8 @@ V_SRC   += $(wildcard soc/rtl/core/mem/*.v)
 V_SRC   += $(wildcard soc/rtl/core/wb/*.v)
 V_SRC   += $(wildcard soc/rtl/memory/*.v)
 
-INC      = -Isoc/rtl/include
+INC      = -Isoc/rtl/include -Isoc/rtl/device/ip/apb_i2c
+INC      = -Isoc/rtl/include -Isoc/rtl/device/ip/apb_i2c -Isoc/rtl/device/ip/apb_uart/src
 
 # --------------------------------------------------
 # C++ Testbench Source Files
@@ -72,7 +76,9 @@ $(BOOTROM_BIN): $(BOOTROM_DIR)/boot.S $(BOOTROM_DIR)/boot.c $(BOOTROM_DIR)/bootr
 # --------------------------------------------------
 $(TARGET_BIN): $(V_SRC) $(SIM_SRC)
 	@mkdir -p $(BUILD_DIR)
-	verilator -Wall -Wno-fatal --cc --exe --build \
+	verilator -Wall -Wno-fatal --no-timing \
+		-Wno-TIMESCALEMOD -Wno-VARHIDDEN -Wno-PINCONNECTEMPTY \
+		--cc --exe --build \
 		$(INC) \
 		--Mdir $(BUILD_DIR) \
 		--trace \

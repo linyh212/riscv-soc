@@ -70,8 +70,8 @@ module dcache #(
                 if (ce_i) begin
                     if (!is_cacheable) begin
                         rdata_o = bus_rdata_i;
-                        stallreq_o = 1'b0;
-                        bus_req_o = !we_i || !mmio_done;
+                        stallreq_o = !mmio_done && !bus_ready_i;
+                        bus_req_o = !mmio_done;
                         bus_we_o = we_i && !mmio_done;
                         bus_addr_o = addr_i;
                         bus_wdata_o = wdata_i;
@@ -144,7 +144,7 @@ module dcache #(
         end else begin
             if (!pipe_stall_i) begin
                 mmio_done <= 1'b0;
-            end else if (state == STATE_IDLE && ce_i && !is_cacheable && we_i) begin
+            end else if (state == STATE_IDLE && ce_i && !is_cacheable && bus_ready_i) begin
                 mmio_done <= 1'b1;
             end
             case (state)

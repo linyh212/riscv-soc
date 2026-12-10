@@ -10,7 +10,7 @@ module test_top (
     output wire[`RDATA_WIDTH-1:0]   id_op2_o,
     output wire                     halt_o
 );
-    localparam int NrDevices = 6;
+    localparam int NrDevices = 7;
     localparam int NrHosts = 1;
     localparam int MemSize = 32'h100000;
     localparam int MemAddrWidth = 20;
@@ -22,6 +22,7 @@ module test_top (
     `define DEV_CLINT       3
     `define DEV_BOOTROM     4
     `define DEV_PLIC        5
+    `define DEV_APB         6
 
     // --- System Bus & Memory Map ---
     wire                        host_req[NrHosts];
@@ -210,6 +211,23 @@ module test_top (
     wire                        interrupt_flush_o;
     wire[`DATA_WIDTH-1:0]       interrupt_new_pc_o;
 
+    // --- APB Peripherals Internal Wires & Virtual Loopback ---
+    wire                        uart_tx;
+    wire                        uart_rx;
+    wire[31:0]                  gpio_in;
+    wire[31:0]                  gpio_out;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire[31:0]                  gpio_dir;
+    wire                        i2c_scl_o, i2c_scl_oen;
+    wire                        i2c_sda_o, i2c_sda_oen;
+    /* verilator lint_on UNUSEDSIGNAL */
+    wire                        i2c_scl_i;
+    wire                        i2c_sda_i;
+    assign uart_rx = uart_tx;
+    assign gpio_in = {gpio_out[15:0], 16'h0000};
+    assign i2c_scl_i = i2c_scl_oen ? 1'b1 : i2c_scl_o;
+    assign i2c_sda_i = i2c_sda_oen ? 1'b1 : i2c_sda_o;
+
     // --- Top-Level & System Status Outputs ---
     assign pc_o = pc_wire;
     assign halt_o = mem_halt_o | console_halt_o;
@@ -236,8 +254,8 @@ module test_top (
     assign device_rdata[`DEV_CONSOLE] = 32'h0; // Console is write-only
 
     // --- PLIC Interrupt Sources ---
-    assign plic_irq_sources[1] = timer_irq;
-    assign plic_irq_sources[8:2] = 7'b0;
+    //assign plic_irq_sources[1] = timer_irq;
+    //assign plic_irq_sources[8:2] = 7'b0;
 
     // --- Memory-Mapped I/O Address Configuration ---
     assign cfg_device_addr_base[`DEV_RAM] = 32'h00000000;
@@ -253,19 +271,26 @@ module test_top (
     assign cfg_device_addr_base[`DEV_PLIC] = 32'h0C000000;
     assign cfg_device_addr_mask[`DEV_PLIC] = ~32'h003FFFFF;
 
+    // --- GPIO + UART + I2C ---
+    assign cfg_device_addr_base[`DEV_APB] = 32'h20000000;
+    assign cfg_device_addr_mask[`DEV_APB] = 32'hFFFF0000;
+    wire uart_irq, gpio_irq, i2c_irq;
+    assign plic_irq_sources[1] = timer_irq;
+    assign plic_irq_sources[2] = uart_irq;
+    assign plic_irq_sources[3] = gpio_irq;
+    assign plic_irq_sources[4] = i2c_irq;
+    assign plic_irq_sources[8:5] = 4'b0;
+    wire apb_data_ready;
+    wire bus_data_ready = device_req[`DEV_RAM] ? dpram_data_ready : device_req[`DEV_APB] ? apb_data_ready : 1'b1;
+    
     always @(posedge clk_i) begin
         if (rst_i == 1'b1) begin
-            if_inst_addr_o <= `ZERO;
-        end else if (crtl_stall_o[0] == `NOSTOP) begin
-            if_inst_addr_o <= rom_addr_i;
-        end
-    end
-    always @(posedge clk_i) begin
-        if (rst_i == 1'b1) begin
-            is_bootrom_if_q <= 1'b1;
+            if_inst_addr_o       <= `ZERO;
+            is_bootrom_if_q      <= 1'b1;
             bootrom_inst_valid_q <= 1'b0;
         end else if (crtl_stall_o[0] == `NOSTOP) begin
-            is_bootrom_if_q <= is_bootrom_if;
+            if_inst_addr_o       <= rom_addr_i;
+            is_bootrom_if_q      <= is_bootrom_if;
             bootrom_inst_valid_q <= ce_wire && is_bootrom_if;
         end
     end
@@ -615,7 +640,7 @@ module test_top (
         .bus_addr_o(dcache_bus_addr),
         .bus_wdata_o(dcache_bus_wdata),
         .bus_rdata_i(host_rdata[`HOST_CORE_PORT]),
-        .bus_ready_i(dpram_data_ready)
+        .bus_ready_i(bus_data_ready)
     );
     bus #(
         .NrDevices(NrDevices),
@@ -714,5 +739,29 @@ module test_top (
         .rdata_o(device_rdata[`DEV_PLIC]),
         .irq_sources_i(plic_irq_sources),
         .eip_o(plic_ext_irq)
+    );
+    apb_subsystem apb_sub0 (
+        .clk_i(clk_i),
+        .rst_i(rst_i),
+        .req_i(device_req[`DEV_APB]),
+        .we_i(device_we[`DEV_APB]),
+        .addr_i(device_addr[`DEV_APB]),
+        .wdata_i(device_wdata[`DEV_APB]),
+        .rdata_o(device_rdata[`DEV_APB]),
+        .ready_o(apb_data_ready),
+        .uart_irq_o(uart_irq),
+        .gpio_irq_o(gpio_irq),
+        .i2c_irq_o(i2c_irq),
+        .uart_tx_o(uart_tx),
+        .uart_rx_i(uart_rx),
+        .gpio_in_i(gpio_in),
+        .gpio_out_o(gpio_out),
+        .gpio_dir_o(gpio_dir),
+        .i2c_scl_i(i2c_scl_i),
+        .i2c_scl_o(i2c_scl_o),
+        .i2c_scl_oen_o(i2c_scl_oen),
+        .i2c_sda_i(i2c_sda_i),
+        .i2c_sda_o(i2c_sda_o),
+        .i2c_sda_oen_o(i2c_sda_oen)
     );
 endmodule
