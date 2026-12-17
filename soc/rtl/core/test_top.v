@@ -329,8 +329,7 @@ module test_top (
         .clk_i(clk_i),
         .rst_i(rst_i),
         .stall_i(crtl_stall_o[2:1]),
-        .fetch_pending_i(if_inst_valid &&
-                         (if_inst_addr != if_id_inst_addr_o)),
+        .fetch_pending_i(if_inst_valid && (if_inst_addr != if_id_inst_addr_o)),
         .flush_jump_i(ctrl_flush_fetch_o),
         .redirect_valid_i(ctrl_flush_jump_o | ctrl_flush_int_o),
         .redirect_target_i(ctrl_new_pc_o),

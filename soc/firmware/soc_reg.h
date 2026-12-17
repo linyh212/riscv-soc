@@ -65,4 +65,19 @@
 #define I2C_SR_TIP       (1U << 1) // Transfer in progress
 #define I2C_SR_IF        (1U << 0) // Interrupt Flag
 
+// === PLIC MMIO (0x0C00_0000) ===
+#define PLIC_BASE          0x0C000000UL
+#define PLIC_PRIORITY(id)  (*(volatile uint32_t *)(PLIC_BASE + (id) * 4))
+#define PLIC_PENDING       (*(volatile uint32_t *)(PLIC_BASE + 0x001000))
+#define PLIC_ENABLE        (*(volatile uint32_t *)(PLIC_BASE + 0x002000))
+#define PLIC_THRESHOLD     (*(volatile uint32_t *)(PLIC_BASE + 0x200000))
+#define PLIC_CLAIM         (*(volatile uint32_t *)(PLIC_BASE + 0x200004))
+#define PLIC_SW_TRIG       (*(volatile uint32_t *)(PLIC_BASE + 0x200008))
+
+// PLIC Interrupt Source IDs (matches test_top.v)
+#define IRQ_TIMER          1
+#define IRQ_UART           2
+#define IRQ_GPIO           3
+#define IRQ_I2C            4
+
 #endif  // __SOC_REGS_H__
