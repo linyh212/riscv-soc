@@ -1,84 +1,66 @@
 # RISC-V SoC Design
 
-This project implements a RISC-V RV32-based System-on-Chip (SoC) in Verilog, utilizing Verilator for RTL compilation and simulation, and performing functional verification by loading bare-metal firmware via a C++ testbench.
+A Verilog RV32 (`rv32imazicsr`) System-on-Chip (SoC) simulated with Verilator and verified using bare-metal firmware via a C++ testbench.
 
-The processor features a pipelined architecture comprising Instruction Fetch (IF), Instruction Decode (ID), Execute (EX), Memory Access (MEM), and Write-Back (WB) stages, integrated with RAM, a Console, a Timer, a CLINT (Core-Local Interruptor), interrupt handling, and Machine-mode CSRs (Control and Status Registers).
+- **Technical Documentation & Logs**: [HackMD note](https://hackmd.io/@linyh212/rJZLTEnpfl)
 
-- **Technical Documentation & Development Logs**: [HackMD note](https://hackmd.io/@linyh212/rJZLTEnpfl)
+## Features
 
-## Development Environment
+- **5-Stage Pipelined Core**: IF (with branch predictor), ID, EX, MEM, WB, plus Machine-mode CSRs and interrupt handling
+- **Memory Hierarchy**: BootROM, I-Cache, D-Cache, and 1 MiB Dual-Port RAM
+- **Interrupt Controllers**: CLINT and PLIC (priority arbitration & level-triggered Claim/Complete)
+- **APB Subsystem**: UART (16550), GPIO, and I2C Master with software loopback verification
+
+## Requirements
 
 - Verilator
 - RISC-V GNU Toolchain (`gcc`, `objcopy`, `objdump`)
-- GNU Make and a C++ compiler
-- Python 3 (for ISA batch testing)
-- GTKWave (optional, for waveform analysis)
+- GNU Make, C++ compiler, Python 3, GTKWave (optional)
 
-## Build & Run
+## Quick Start
 
 ```sh
-make clean
-make
+make clean && make                              # Build ISA tests, Verilator simulator, and run default test
+make test                                       # Run full ISA test suite (soc/test_all_isa.py)
+make periph                                     # Run APB (GPIO + UART + I2C) peripheral polling test (periph_test.bin)
+./build/Vtest_top soc/firmware/plic_test.bin    # Run PLIC & peripheral IRQ test
+make build_c_fw && make run_c
+make build_cm && make coremark
+make wave                                       # Run default test and open wave.vcd in GTKWave
 ```
 
-The default target compiles the ISA test programs, builds the Verilator simulator, and runs the tests. You can also specify a custom firmware binary image:
+You can also load any custom firmware binary:
 
 ```sh
 ./build/Vtest_top path/to/firmware.bin
 ```
 
-## Firmware & CoreMark
-
-```sh
-make build_c_fw
-make run_c
-
-make build_cm
-make coremark
-```
-
-The simulation build defaults to 120 CoreMark iterations so the run meets CoreMark's minimum 10-second duration and stays within the Verilator cycle budget. Set `COREMARK_ITERATIONS` to change the count. The firmware outputs execution logs via the MMIO Console. Upon normal completion, it displays `[RESULT] PASS`; if the simulation cycle limit is exceeded, it reports a Timeout.
-
-## ISA Testing
-
-```sh
-make test
-```
-
-After building the simulator and test images, this runs `soc/test_all_isa.py`. The test script searches the following directories:
-
-- `soc/firmware/isa_tests/isa/generated/*.bin`
-- `soc/firmware/riscv-tests/isa/generated/*.bin` (fallback path)
-
-If the generated test images are missing, the full ISA test suite cannot be executed.
+Normal completion prints `[RESULT] PASS`. For CoreMark, the default iteration count is `120` (override via `COREMARK_ITERATIONS`).
 
 ## Memory Map
 
 | Device | Base Address | Description |
 | --- | --- | --- |
-| RAM | `0x00000000` | 1 MiB |
-| Console | `0x00200000` | Output and control registers |
-| Timer | `0x00300000` | Control, prescaler, counter, and compare registers |
+| RAM | `0x00000000` | 1 MiB Main RAM |
+| Console | `0x00200000` | Simulation output & halt control |
+| Timer | `0x00300000` | Control, prescaler, counter, compare |
 | CLINT | `0x02000000` | Software interrupt, `mtimecmp`, `mtime` |
-
-## Waveform & Cleanup
-
-```sh
-make wave
-make clean
-```
-
-`make wave` executes the default ISA test and opens `wave.vcd` using GTKWave. `make clean` removes build artifacts, waveforms, and log files.
+| PLIC | `0x0C000000` | External interrupt controller |
+| BootROM | `0x10000000` | 4 KiB initial boot ROM |
+| APB Peripherals | `0x20000000` | UART (`+0x0000`), GPIO (`+0x1000`), I2C (`+0x2000`) |
 
 ## Project Structure
 
 ```text
 soc/
+├── bootrom/        # BootROM firmware (jumps to Main RAM)
+├── coremark/       # CoreMark benchmark
+├── firmware/       # Bare-metal tests (ISA, C, periph_test, plic_test)
 ├── rtl/
-│   ├── core/       # Processor pipeline, control logic, and CSR/interrupt handling
-│   ├── memory/     # ROM, RAM, and dual-port RAM modules
-│   └── device/     # SoC bus, Console, Timer, and CLINT
-├── sim/            # Verilator C++ testbench and simulated memory loader
-├── firmware/       # Bare-metal C firmware and ISA test programs
-└── coremark/       # CoreMark benchmark
+│   ├── core/       # 5-stage pipeline, branch predictor, CSR, interrupt ctrl
+│   ├── memory/     # BootROM, I-Cache, D-Cache, DPRAM, RAM/ROM
+│   ├── device/     # Bus, Console, Timer, CLINT, PLIC, APB subsystem (GPIO + UART + I2C) & IPs
+│   └── include/    # Shared Verilog defines
+├── sim/            # Verilator C++ testbench & memory loader
+└── test_all_isa.py # Batch ISA test runner
 ```
